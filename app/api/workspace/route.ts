@@ -7,13 +7,13 @@ import { authConfigured, session } from '@/lib/server'
 const str = z.string().max(4000)
 const stamp = z.iso.datetime({ offset: true })
 const job = z.object({id:str, company:str, title:str, location:str, track:z.enum(['Direct FTE','Intern + PPO']), url:str, published:stamp.nullable(), seen:stamp, closes:stamp.optional(), closed:z.boolean().optional(), pay:z.number().optional(), payMax:z.number().optional(), stipend:str.optional(), evidence:str.optional(), sample:z.boolean().optional()})
-const contact = z.object({id:str,name:str,company:str,title:str,url:str,college:str,start:str,checked:str,fromImport:z.boolean().optional()})
-const attempt = z.object({contact,sent:stamp,reply:z.enum(['Yes','Contact shared','Declined','Needs follow-up']).optional(),details:str.optional(),replyAt:stamp.optional(),invite:str.optional()})
+const contact = z.object({id:str,name:str,company:str,title:str,url:str,college:str,start:str,checked:str,fromImport:z.boolean().optional(),collegeMatch:z.enum(['same','other','unknown']).optional()})
+const attempt = z.object({contact,sent:stamp,reply:z.enum(['Yes','Contact shared','Declined','Needs follow-up']).optional(),details:str.optional(),replyAt:stamp.optional(),invite:str.optional(),batch:z.number().int().min(1).max(20000).optional()})
 const shape = z.object({revision:z.number().int().min(0).max(2147483646),data:z.object({
   profile:z.object({name:str,college:str,experience:str,wait:z.number().int().min(24).max(36),alerts:z.boolean()}),
   watches:z.array(z.object({id:str,company:str,role:str,location:str,track:z.enum(['','Direct FTE','Intern + PPO']),pay:z.enum(['','20','25']),active:z.boolean()})).max(100),
   contacts:z.array(contact).max(20000),
-  applications:z.array(z.object({job,stage:z.enum(['Tracking','Applied','Interview','Offer','Rejected','Withdrawn']),tracked:stamp,submitted:stamp.optional(),primary:attempt.optional(),alternate:attempt.optional(),searchComplete:z.boolean().optional(),direct:z.boolean().optional()})).max(1500),
+  applications:z.array(z.object({job,stage:z.enum(['Tracking','Applied','Interview','Offer','Rejected','Withdrawn']),tracked:stamp,submitted:stamp.optional(),primary:attempt.optional(),alternate:attempt.optional(),searchComplete:z.boolean().optional(),direct:z.boolean().optional(),outreach:z.array(attempt).max(20000).optional()})).max(1500),
   snapshot:stamp.optional(),
 })})
 

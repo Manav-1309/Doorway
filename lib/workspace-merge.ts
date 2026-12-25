@@ -23,7 +23,7 @@ export function mergeAddedApplications(before: Workspace, latest: Workspace, edi
   const editedIds=new Set(edited.applications.map(app=>app.job.id))
   const additions=server.filter(app=>!priorIds.has(app.job.id))
   if (additions.some(app=>app.stage!=='Tracking'||app.submitted||app.primary||app.alternate
-    ||app.searchComplete||app.direct||editedIds.has(app.job.id))) return null
+    ||app.outreach?.length||app.searchComplete||app.direct||editedIds.has(app.job.id))) return null
   if (additions.length+edited.applications.length > 1500) return null
   return {...edited,applications:[...additions,...edited.applications]}
 }

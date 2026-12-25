@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createHash } from 'node:crypto'
-import { companies, contactGroup, deadline, matches, type Application, type Job, type Workspace } from './domain.ts'
+import { companies, deadline, matches, type Application, type Job, type Workspace } from './domain.ts'
 import { fetchBoard } from './feed.ts'
+import { directReminderDue, employerMatches, firstAccepted, outreachAttempts } from './referrals.ts'
 
 type StoredJob = Job & { alertable?: boolean }
 type Mail = {event_key:string;user_id:string;job_id:string;subject:string;body:string;expires_at?:string}
@@ -57,11 +58,11 @@ export async function queueAlerts(client:SupabaseClient,appUrl?:string) {
       for(const job of jobs){
         const remaining=deadline(job)-now
         if(!job.alertable||job.closed||remaining<=0||tracking.get(job.id)?.submitted||!data.watches.some(w=>matches(w,job)))continue
-        const groups=data.contacts.map(c=>contactGroup(c,job,data.profile.college,now))
-        const referrals=groups.filter(group=>group==='primary').length
-        const state=referrals ? referrals+' same-college contacts with employment evidence. Review their role eligibility.'
-          : groups.includes('unverified') ? 'Some contacts still need school or employment verification.'
-          : 'No verified same-college contacts found in your recorded network. Review referral options.'
+        const contacts=employerMatches(data.contacts,job,data.profile.college,now)
+        const referrals=contacts.alumni.length
+        const state=referrals ? referrals+' same-college '+(referrals===1?'contact':'contacts')+' in your recorded network. Review the outreach drafts.'
+          : contacts.unverified.length ? 'Some contacts still need college verification. Review those matches in your workspace.'
+          : 'Review referral options from your recorded network.'
         if(!tracking.has(job.id) && data.applications.length+newCases.length<1500){
           newCases.push({job,stage:'Tracking',tracked:new Date(now).toISOString()})
         }
@@ -77,11 +78,17 @@ export async function queueAlerts(client:SupabaseClient,appUrl?:string) {
         const job=jobIndex.get(app.job.id)??app.job
         const remaining=deadline(job)-now
         if(job.sample)continue
-        if(!job.closed&&!app.submitted&&remaining>0&&remaining<=12*hour&&data.watches.some(w=>matches(w,job))){
+        const directDue=directReminderDue(job,app,now)
+        if(directDue){
+          enqueue(job,'direct-36',job.company+': apply directly now','Hour 36 reminder for '+job.title+'. Apply directly while the role is open.\n'+job.url,deadline(job))
+        }
+        if(!job.closed&&!app.submitted&&remaining>0&&remaining<=12*hour&&(!directDue||remaining<=4*hour)&&data.watches.some(w=>matches(w,job))){
           const at=remaining<=4*hour?4:12
           enqueue(job,'deadline-'+at,job.company+': application target approaching',Math.ceil(remaining/60000)+' minutes remain for '+job.title+'.\n'+job.url,at===12?deadline(job)-4*hour:deadline(job))
         }
-        for(const attempt of [app.primary,app.alternate]){
+        const attempts=outreachAttempts(app)
+        const accepted=firstAccepted(attempts)
+        for(const attempt of accepted?[accepted]:attempts){
           if(!attempt?.replyAt||!['Yes','Contact shared'].includes(attempt.reply??''))continue
           const key=[attempt.contact.id,attempt.reply,attempt.details,attempt.invite].join('|')
           const next=app.submitted?'Review your existing application.':attempt.reply==='Contact shared'?'Send your résumé or requested details to the shared contact.':'Follow the referral instructions.'
@@ -125,7 +132,10 @@ export async function deliverAlerts(client:SupabaseClient, options:{apiKey?:stri
       const source=await client.from('first48_feeds').select('jobs')
       if(source.error){await finish('queued');continue}
       const job=source.data.flatMap(feed=>feed.jobs as Job[]).find(j=>j.id===row.job_id)??application?.job
-      if(!job||!state.watches.some(w=>matches(w,job))){await finish('skipped');continue}
+      const directNotice=row.event_key===eventHash(row.user_id+'|'+row.job_id+'|direct-36')
+      if(!job||(directNotice?(!application||!directReminderDue(job,application,Date.now())):!state.watches.some(w=>matches(w,job)))){
+        await finish('skipped');continue
+      }
     }
     let response
     try {

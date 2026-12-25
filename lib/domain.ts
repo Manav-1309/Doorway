@@ -24,9 +24,10 @@ export const companies = [
 export type Track = 'Direct FTE' | 'Intern + PPO'
 export type Job = { id: string; company: string; title: string; location: string; track: Track; url: string; published: string | null; seen: string; closes?: string; closed?: boolean; pay?: number; payMax?: number; stipend?: string; evidence?: string; sample?: boolean }
 export type Watch = { id: string; company: string; role: string; location: string; track: string; pay: string; active: boolean }
-export type Contact = { id: string; name: string; company: string; title: string; url: string; college: string; start: string; checked: string; fromImport?: boolean }
-export type Attempt = { contact: Contact; sent: string; reply?: string; details?: string; replyAt?: string; invite?: string }
-export type Application = { job: Job; stage: string; tracked: string; submitted?: string; primary?: Attempt; alternate?: Attempt; searchComplete?: boolean; direct?: boolean }
+export type CollegeMatch = 'same' | 'other' | 'unknown'
+export type Contact = { id: string; name: string; company: string; title: string; url: string; college: string; start: string; checked: string; fromImport?: boolean; collegeMatch?: CollegeMatch }
+export type Attempt = { contact: Contact; sent: string; reply?: string; details?: string; replyAt?: string; invite?: string; batch?: number }
+export type Application = { job: Job; stage: string; tracked: string; submitted?: string; primary?: Attempt; alternate?: Attempt; searchComplete?: boolean; direct?: boolean; outreach?: Attempt[] }
 export type Profile = { name: string; college: string; experience: string; wait: number; alerts: boolean }
 export type Workspace = { profile: Profile; watches: Watch[]; contacts: Contact[]; applications: Application[]; snapshot?: string }
 export type Board = { company: string; jobs: Job[]; synced: string | null; delayed?: boolean }
@@ -81,9 +82,11 @@ export function safeUrl(value: string) {
   try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password ? url.href : '' } catch { return '' }
 }
 export function draft(contact: Contact, job: Job, profile: Profile, alternate: boolean) {
-  const introduction = alternate ? `I studied at ${profile.college}` : `I’m a fellow ${profile.college} alum`
+  const college = profile.college.trim()
+  const introduction = college ? alternate ? `I studied at ${college}. ` : `I’m a fellow ${college} alum. `
+    : alternate ? '' : 'I’m a fellow alum. '
   const experience = profile.experience.trim()
-  return `Hi ${contact.name.split(' ')[0]}, ${introduction} and I’m applying for ${job.title} at ${job.company} (${job.url}).${experience ? ' ' + experience.replace(/[.!?]?$/, '.') : ''} Would you be comfortable referring me for this opening? I’d be happy to share my résumé. Thanks${profile.name ? ', ' + profile.name : ''}!`
+  return `Hi ${contact.name.split(' ')[0]}, ${introduction}I’m applying for ${job.title} at ${job.company} (${job.url}).${experience ? ' ' + experience.replace(/[.!?]?$/, '.') : ''} Would you be comfortable referring me for this opening? I’d be happy to share my résumé. Thanks${profile.name ? ', ' + profile.name : ''}!`
 }
 export function parseConnections(csv: string) {
   const rows: string[][] = []

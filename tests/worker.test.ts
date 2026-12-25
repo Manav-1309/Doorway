@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createClient } from '@supabase/supabase-js'
-import { blank, type Job } from '../lib/domain.ts'
+import { blank, type Contact, type Job } from '../lib/domain.ts'
 import { deliverAlerts, queueAlerts } from '../lib/worker-core.ts'
 
 type OutboxRow = {
@@ -104,4 +104,19 @@ test('worker queues one alert across overlapping watches and replays, then sends
   assert.equal(deliveries,1)
   assert.equal([...outbox.values()][0].status,'sent')
   assert.equal([...outbox.values()][0].provider_id,'<isolated-acceptance>')
+
+  job.published = new Date(Date.now()-37*3600000).toISOString()
+  workspace.data.watches = []
+  assert.deepEqual(await queueAlerts(client),{queued:1})
+  assert.deepEqual(await queueAlerts(client),{queued:0})
+  const reminder = [...outbox.values()].find(row=>row.subject==='Stripe: apply directly now')
+  assert.ok(reminder)
+  assert.match(reminder.body,/Hour 36 reminder/)
+
+  const contact: Contact = {id:'alum',name:'Asha Rao',company:'Stripe',title:'Engineer',url:'',college:'',start:'',checked:'',collegeMatch:'same'}
+  workspace.data.applications[0].outreach = [{contact,sent:now,batch:1,reply:'Yes',replyAt:now}]
+  assert.deepEqual(await deliverAlerts(client,delivery),{sent:0})
+  assert.equal(reminder.status,'skipped')
+  assert.deepEqual(await queueAlerts(client),{queued:1})
+  assert.equal([...outbox.values()].at(-1)?.subject,'Notifying: action required.')
 })
