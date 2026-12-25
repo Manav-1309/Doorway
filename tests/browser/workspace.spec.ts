@@ -257,3 +257,69 @@ test('Stripe feed shows a new opening, the last check time, and a failed refresh
   await expect(stripe.getByText(/Last scheduled check failed.*last successful snapshot/)).toBeVisible()
   await expect(page.getByRole('button',{name:/View opening for Software Engineer I Stripe/})).toBeVisible()
 })
+
+test('a fresh opening counts down from 48 hours and appears once when past its target',async ({page})=>{
+  const {blank}=await import('../../lib/domain')
+  const now=new Date()
+  const published=now.toISOString()
+  const job={
+    id:'stripe-countdown',company:'Stripe',title:'Graduate Software Engineer',
+    location:'Bengaluru, India',track:'Direct FTE',url:'https://example.com/jobs/countdown',published,seen:published,
+  }
+  await page.clock.install({time:now})
+  await page.unroute('**/api/workspace')
+  await page.unroute('**/api/feed')
+  await page.route('**/api/workspace',route=>route.fulfill({json:{configured:true,user:'clock-fixture@example.invalid',revision:1,data:blank()}}))
+  await page.route('**/api/feed',route=>route.fulfill({json:{boards:[{
+    company:'Stripe',jobs:[job,{...job},{...job,id:'stripe-closed',title:'Closed role',closed:true}],synced:published,
+  }]}}))
+  await page.goto('/?tab=openings')
+  const list=page.getByRole('list',{name:'Openings by time left'})
+  const row=list.locator('li').filter({hasText:'Graduate Software Engineer'})
+  await expect(row).toHaveCount(1)
+  await expect(list.getByText('Closed role')).toHaveCount(0)
+  await page.clock.runFor(30000)
+  await expect(row.getByText('48h 0m left',{exact:true})).toBeVisible()
+  await page.clock.fastForward(48*3600000)
+  await expect(row.getByText('Target elapsed',{exact:true})).toBeVisible()
+  await page.getByRole('checkbox',{name:'Due within 12 hours'}).check()
+  await expect(page.getByText('No unsubmitted openings are due within 12 hours.')).toBeVisible()
+  await expect(list).toHaveCount(0)
+})
+
+test('bad CSV files show inline errors and preserve the previous import',async ({page})=>{
+  await page.getByRole('link',{name:'Referrals'}).click()
+  const input=page.getByLabel('LinkedIn connections CSV')
+  const upload=(text:string)=>input.setInputFiles({
+    name:'Connections.csv',mimeType:'text/csv',buffer:Buffer.from(text),
+  })
+  const header='First Name,Last Name,Company'
+  await upload(header+'\nAsha,Rao,Stripe')
+  await expect(page.getByText('Asha Rao',{exact:true})).toBeVisible()
+  const error=page.getByRole('main').getByRole('alert')
+  await upload(header+'\nSam,O"rtiz",Stripe')
+  await expect(error).toHaveText('The CSV contains a malformed quoted field.')
+  await expect(page.getByText('Asha Rao',{exact:true})).toBeVisible()
+  await upload(header)
+  await expect(error).toContainText('no contacts with both a name and an employer')
+  await expect(page.getByText('Asha Rao',{exact:true})).toBeVisible()
+  await upload(header+'\nBela,Sen,Stripe')
+  await expect(error).toHaveCount(0)
+  await expect(page.getByText('Bela Sen',{exact:true})).toBeVisible()
+})
+
+test('an unavailable feed and an empty feed give distinct messages',async ({page})=>{
+  const {blank}=await import('../../lib/domain')
+  let failed=true
+  await page.unroute('**/api/workspace')
+  await page.unroute('**/api/feed')
+  await page.route('**/api/workspace',route=>route.fulfill({json:{configured:true,user:'empty-fixture@example.invalid',revision:1,data:blank()}}))
+  await page.route('**/api/feed',route=>failed
+    ? route.fulfill({status:503,json:{error:'Unavailable'}})
+    : route.fulfill({json:{boards:[]}}))
+  await page.goto('/?tab=openings')
+  await expect(page.getByText('Could not load all employer feeds. Refresh feeds to try again.')).toBeVisible()
+  failed=false
+  await page.getByRole('button',{name:'Refresh feeds'}).click()
+  await expect(page.getByText('No qualifying openings are available in the latest feeds.')).toBeVisible()
+})

@@ -1,12 +1,16 @@
 'use client'
 
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { ArrowUpRight, X } from 'lucide-react'
 import { companies, deadline, safeUrl, type Job } from '@/lib/domain'
 
 export function CompanyMark({name}: {name:string}) {
   const company = companies.find(item=>item.name === name)
-  return <span className="company-mark" aria-hidden="true" style={{color:company?.color,background:company ? company.color + '12' : undefined}}>{company?.mark ?? name.slice(0,1).toUpperCase()}</span>
+  const colors = company ? {
+    '--company-color': `light-dark(${company.color}, var(--mark-text))`,
+    '--company-wash': `light-dark(${company.color}12, var(--mark-surface))`,
+  } as CSSProperties : undefined
+  return <span className="company-mark" aria-hidden="true" style={colors}>{company?.mark ?? name.slice(0,1).toUpperCase()}</span>
 }
 
 export function External({url,children}: {url:string;children:ReactNode}) {

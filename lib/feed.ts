@@ -1,4 +1,4 @@
-import { companies, safeUrl, type Board, type Job } from './domain.ts'
+import { companies, safeUrl, uniqueOpenings, type Board, type Job } from './domain.ts'
 
 const timestamp = (value?: string | null) => value && /T\d{2}:\d{2}/.test(value) && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null
 const plain = (value: string) => value.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/\s+/g,' ')
@@ -27,5 +27,6 @@ export async function fetchBoard(company: typeof companies[number]): Promise<Boa
   const data = await response.json() as {jobs?: Listing[]; meta?: {total?: number}}
   if (!Array.isArray(data.jobs) || (typeof data.meta?.total === 'number' && data.meta.total !== data.jobs.length)) throw new Error('Incomplete job board')
   const synced = new Date().toISOString()
-  return {company:company.name, synced, jobs:data.jobs.map(item=>classify(company.name,item,synced)).filter(job=>job !== null)}
+  const jobs = data.jobs.map(item=>classify(company.name,item,synced)).filter(job=>job !== null)
+  return {company:company.name, synced, jobs:uniqueOpenings(jobs)}
 }

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { initializeTheme } from './theme'
 import './style.css'
 
 export const metadata: Metadata = {
@@ -7,5 +8,8 @@ export const metadata: Metadata = {
 }
 
 export default function Layout({children}: Readonly<{children: React.ReactNode}>) {
-  return <html lang="en"><body>{children}</body></html>
+  return <html lang="en" suppressHydrationWarning>
+    <head><script dangerouslySetInnerHTML={{__html:initializeTheme}}/></head>
+    <body>{children}</body>
+  </html>
 }

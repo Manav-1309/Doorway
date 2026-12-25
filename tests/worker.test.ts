@@ -102,7 +102,7 @@ test('Stripe scheduled checks detect a new India opening and deliver one isolate
 
   assert.deepEqual(await syncBoard(client,'Stripe'),{company:'Stripe',open:0})
   assert.deepEqual(await queueAlerts(client),{queued:0})
-  listings=[...listings,listing]
+  listings=[...listings,listing,{...listing}]
   assert.deepEqual(await syncBoard(client,'Stripe'),{company:'Stripe',open:1})
   const snapshot=snapshots.get('Stripe')
   assert.ok(snapshot)

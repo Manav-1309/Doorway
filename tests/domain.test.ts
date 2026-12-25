@@ -13,6 +13,19 @@ test('posting clocks use first seen as fallback and honor an earlier employer cl
   assert.equal(deadline({...job,published:null}),now+42*hour)
   assert.equal(deadline({...job,closes:new Date(now+2*hour).toISOString()}),now+2*hour)
 })
+
+test('the posting window ends at exactly 48 hours',()=>{
+  const start=new Date('2026-12-25T00:00:00Z').toISOString()
+  assert.equal(deadline({...job,published:start,seen:start})-Date.parse(start),48*3600000)
+})
+
+test('bad LinkedIn CSV headers and malformed quoting are rejected',()=>{
+  assert.throws(()=>parseConnections('Name,Employer\nSam,Stripe'),/First Name and Last Name/)
+  assert.throws(()=>parseConnections('First Name,Last Name\nSam,Ortiz'),/Company column/)
+  assert.throws(()=>parseConnections('First Name,Last Name,Company\n"Sam,Ortiz,Stripe'),/incomplete quoted field/)
+  assert.throws(()=>parseConnections('First Name,Last Name,Company\nSam,O"rtiz",Stripe'),/malformed quoted field/)
+  assert.throws(()=>parseConnections('First Name,Last Name,Company\n"Sam"x,Ortiz,Stripe'),/malformed quoted field/)
+})
 test('₹25 LPA starts the upper band and undisclosed amounts fail pay-filtered watches',()=>{
   assert.equal(payBand({...job,pay:25}),'25')
   assert.equal(payBand({...job,pay:24.99}),'20')

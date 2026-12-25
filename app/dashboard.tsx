@@ -2,13 +2,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Activity, ArrowRight, ArrowUpRight, Bell, BellPlus, BriefcaseBusiness, Building2, CalendarClock, ChevronDown, ChevronRight, CircleHelp, Clock3, Compass, LayoutDashboard, LogIn, LogOut, Menu, Plus, Radar, Search, Settings, Upload, Users, X } from 'lucide-react'
-import { companies, deadline, matches, normalizeCompany, parseConnections, type Board, type CollegeMatch, type Contact, type Job, type Watch, type Workspace } from '@/lib/domain'
+import { companies, deadline, matches, normalizeCompany, parseConnections, uniqueOpenings, type Board, type CollegeMatch, type Contact, type Job, type Watch, type Workspace } from '@/lib/domain'
 import { openingNextStep, openingPriority, type DetailSection } from './opening-view'
 import { mergeAddedApplications } from '@/lib/workspace-merge'
 import { directReminderDue } from '@/lib/referrals'
 import { ContactForm, JobDetail, JobForm, WatchForm, type Update } from './forms'
 import { Clock, CompanyMark, External, field, Modal } from './ui'
 import { CollegeMatchSelect } from './referral-flow'
+import { ThemeSelect, ThemeToggle } from './theme-controls'
 
 const nav = [
   ['overview','Overview',LayoutDashboard],['openings','Openings',Compass],['companies','Companies & watches',Building2],
@@ -37,6 +38,7 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
   const [selectedPanel,setPanel] = useState<Panel|null>(null)
   const [linkedJobId,setLinkedJobId] = useState<string|null>(null)
   const [toast,setToast] = useState('')
+  const [importError,setImportError] = useState('')
   const [query,setQuery] = useState('')
   const [track,setTrack] = useState('')
   const [pay,setPay] = useState('')
@@ -130,7 +132,7 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
     const right=openingPriority(b,applications.get(b.id),now)
     return left===right ? deadline(a)-deadline(b) : left-right
   }
-  const jobs=(user?boards.flatMap(b=>b.jobs.filter(j=>!j.closed)):[...samples])
+  const jobs=uniqueOpenings(user?boards.flatMap(b=>b.jobs.filter(j=>!j.closed)):samples)
     .map(job=>applications.get(job.id)?.job??job)
     .sort(byTimeLeft)
   const matched=new Set(jobs.filter(j=>workspace.watches.some(w=>matches(w,j))).map(j=>j.id))
@@ -140,6 +142,14 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
   const dueJobs=searchJobs.filter(job=>openingPriority(job,applications.get(job.id),now)<=now+12*3600000).sort(byTimeLeft)
   const directReminders=dueJobs.filter(job=>applications.has(job.id)&&directReminderDue(job,applications.get(job.id),now))
   const visibleJobs=(dueOnly?dueJobs:jobs).filter(j=>(!track||j.track===track)&&(!companyFilter||j.company===companyFilter)&&(!pay||matches({id:'filter',company:'',role:'',location:'',track:'',pay,active:true},j))&&(!watchOnly||matched.has(j.id))&&[j.title,j.company,j.location].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  const feedProblem=Boolean(user&&(feed==='Sync delayed'||feed==='Some feeds delayed'))
+  const feedEmpty=user&&feed==='Syncing…'?'Loading employer feeds…'
+    : feedProblem?'Could not load all employer feeds. Refresh feeds to try again.'
+    : 'No qualifying openings are available in the latest feeds.'
+  const openingEmpty=user&&feed==='Syncing…'?feedEmpty
+    : dueOnly&&!dueJobs.length&&!feedProblem?'No unsubmitted openings are due within 12 hours.'
+    : !(dueOnly?dueJobs:jobs).length?feedEmpty
+    : 'No openings match these filters. Try clearing a filter.'
   const visibleApps=tracked.filter(a=>!stage||a.stage===stage)
   const linkedJob=ready&&linkedJobId ? searchJobs.find(job=>job.id===linkedJobId) : undefined
   const panel:Panel|null=selectedPanel??(linkedJob?{kind:'job',job:linkedJob}:null)
@@ -192,11 +202,13 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
   }
   async function importCsv(file?:File) {
     if(!file)return
+    setImportError('')
     try {
       if(file.size>4_000_000)throw new Error('Choose a CSV smaller than 4 MB.')
       const contacts=parseConnections(await file.text())
-      if(!contacts.length||contacts.length>20000)throw new Error('Import requires 1–20,000 connections with names and employers.')
-      await update(s=>{
+      if(!contacts.length)throw new Error('The CSV has no contacts with both a name and an employer. Choose a LinkedIn Connections.csv export with contact rows.')
+      if(contacts.length>20000)throw new Error('This CSV has more than 20,000 contacts. Import a smaller export.')
+      const saved=await update(s=>{
         const prior=new Map(s.contacts.map(c=>[c.id,c]))
         const imported=contacts.map(c=>{
           const old=prior.get(c.id)
@@ -207,7 +219,8 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
         const ids=new Set(imported.map(c=>c.id))
         return {...s,contacts:[...s.contacts.filter(c=>!c.fromImport&&!ids.has(c.id)),...imported],snapshot:new Date().toISOString()}
       },'Imported '+contacts.length+' connections. Mark the college match for each contact.')
-    }catch(error){notify(error instanceof Error?error.message:'Import failed.')}
+      if(!saved)setImportError('Could not save the imported contacts. Try importing the CSV again.')
+    }catch(error){setImportError(error instanceof Error?error.message:'Could not read the CSV. Try importing again.')}
   }
   async function auth(action:'google'|'signout') {
     setBusy(true);setAuthMessage('')
@@ -239,7 +252,7 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
       <div className="sidebar-bottom"><button className="sidebar-help" onClick={()=>setPanel({kind:'help'})}><CircleHelp size={18}/>Help & access</button><button className="account" onClick={()=>user?go('settings'):setPanel({kind:'auth'})}><span className="avatar">{(workspace.profile.name||user||'G').charAt(0).toUpperCase()}</span><span><strong>{workspace.profile.name||(user?user.split('@')[0]:'Guest')}</strong><small>{user?'Signed in':'Sample workspace'}</small></span><ChevronDown size={14}/></button></div>
     </aside>
     <div className="body">
-      <header className="topbar"><div className="breadcrumb"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={()=>setMobile(true)}><Menu size={22}/></button><span>Workspace</span><ChevronRight size={13}/><strong>{label}</strong></div><div className="top-actions"><button className="search-button" aria-label="Search workspace" onClick={()=>setPanel({kind:'search'})}><Search size={17}/><span>Search anything…</span><kbd>Ctrl K</kbd></button><button className="icon-button notification-button" aria-label="Activity" onClick={()=>setPanel({kind:'activity'})}><Bell size={19}/>{activity.length>0&&<i/>}</button>{!user&&<button className="button top-signin" onClick={()=>setPanel({kind:'auth'})}><LogIn size={16}/>Sign in</button>}</div></header>
+      <header className="topbar"><div className="breadcrumb"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={()=>setMobile(true)}><Menu size={22}/></button><span>Workspace</span><ChevronRight size={13}/><strong>{label}</strong></div><div className="top-actions"><button className="search-button" aria-label="Search workspace" onClick={()=>setPanel({kind:'search'})}><Search size={17}/><span>Search anything…</span><kbd>Ctrl K</kbd></button><button className="icon-button notification-button" aria-label="Activity" onClick={()=>setPanel({kind:'activity'})}><Bell size={19}/>{activity.length>0&&<i/>}</button><ThemeToggle/>{!user&&<button className="button top-signin" onClick={()=>setPanel({kind:'auth'})}><LogIn size={16}/>Sign in</button>}</div></header>
       <main id="main" tabIndex={-1} className="main">
         <div className="page-intro"><div><h1>{label}</h1><p>{intros[view]}</p></div>
           {(view==='overview'||managingCompanies)&&<button className="button primary" onClick={()=>setPanel({kind:'watch'})}><Plus size={18}/>New watch</button>}
@@ -274,7 +287,7 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
             <button className="button compact" onClick={()=>setPanel({kind:'company',name:'Stripe'})}>View Stripe</button>
           </section>
           <div className="overview-grid">
-            <section className="card"><div className="card-head"><div><h2>Openings by time left</h2><p>{user?'Eligible roles from supported employer feeds':'Sample roles for exploring the workflow'}</p></div><button className="button compact" onClick={()=>go('openings')}>View all <ArrowRight size={15}/></button></div>{table(jobs.slice(0,5),feed==='Syncing…'?'Loading openings…':'No qualifying openings in the current feed.')}</section>
+            <section className="card"><div className="card-head"><div><h2>Openings by time left</h2><p>{user?'Eligible roles from supported employer feeds':'Sample roles for exploring the workflow'}</p></div><button className="button compact" onClick={()=>go('openings')}>View all <ArrowRight size={15}/></button></div>{table(jobs.slice(0,5),feedEmpty)}</section>
             <section className="card"><div className="card-head"><div><h2>Watched companies</h2><p>Your active company watches</p></div><button className="icon-button" aria-label="Add watch" onClick={()=>setPanel({kind:'watch'})}><Plus size={20}/></button></div>
             {watches.length?<div className="watched-list">{[...new Set(watches.map(w=>w.company))].slice(0,5).map(name=>{const count=jobs.filter(j=>watches.some(w=>w.company===name&&matches(w,j))).length;return <button key={name} onClick={()=>name?setPanel({kind:'company',name}):(go('openings'),setWatchOnly(true))}><CompanyMark name={name||'All'}/><span><strong>{name||'All companies'}</strong><small>{count} matching {count===1?'opening':'openings'}</small></span><ChevronRight size={16}/></button>})}</div>:<div className="empty"><Bell size={23}/><p>Create a watch to track a company.</p></div>}
             <button className="card-link" onClick={()=>go('watches')}>Manage watches <ArrowRight size={15}/></button></section>
@@ -293,7 +306,7 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
             else url.searchParams.delete('due')
             history.replaceState(null,'',url)
           }}/>Due within 12 hours</label>
-          </div><div className="results-line">{visibleJobs.length} {visibleJobs.length===1?'opening':'openings'} · {user?feed:'Sample workspace'}</div>{table(visibleJobs,user&&feed==='Syncing…'?'Loading employer feeds…':'No openings match these filters.')}</section>}
+          </div><div className="results-line">{visibleJobs.length} {visibleJobs.length===1?'opening':'openings'} · {user?feed:'Sample workspace'}</div>{table(visibleJobs,openingEmpty)}</section>}
         {managingCompanies&&<nav className="directory-tabs" aria-label="Companies and watches">
           <Link href="/?tab=companies" aria-current={view==='companies'?'page':undefined} onClick={event=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();go('companies')}}>Companies</Link>
           <Link href="/?tab=watches" aria-current={view==='watches'?'page':undefined} onClick={event=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();go('watches')}}>Watches</Link>
@@ -304,6 +317,7 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
         </div></>}
         {view==='watches'&&<section className="card list-card">{workspace.watches.length?workspace.watches.map(w=><article className="list-row" key={w.id}><CompanyMark name={w.company||'All'}/><div className="grow"><h2>{w.company||'All companies'}</h2><p>{[w.role||'Any role',w.location,w.track,w.pay==='25'?'₹25 LPA+':w.pay==='20'?'₹20–<25 LPA':''].filter(Boolean).join(' · ')}</p></div><span className={'badge '+(w.active?'green':'quiet')}>{w.active?'Active':'Paused'}</span><div className="actions"><button className="button compact" onClick={()=>setPanel({kind:'watch',watch:w})}>Edit</button><button className="button compact" onClick={()=>void update(s=>({...s,watches:s.watches.map(i=>i.id===w.id?{...i,active:!i.active}:i)}),w.active?'Watch paused.':'Watch resumed.')}>{w.active?'Pause':'Resume'}</button><button className="button compact" onClick={()=>setPanel({kind:'delete',target:'watch',id:w.id})}>Delete</button></div></article>):<div className="empty"><BellPlus size={25}/><p>You have no watches yet.</p><button className="button primary" onClick={()=>setPanel({kind:'watch'})}>Create a watch</button></div>}</section>}
         {view==='referrals'&&<><div className="scope-card"><span className="tile-icon purple"><Users size={20}/></span><div className="grow"><strong>LinkedIn connections</strong><p>{workspace.snapshot?'Snapshot imported '+new Date(workspace.snapshot).toLocaleDateString()+'.':'Upload Connections.csv from your LinkedIn export.'} College selections are saved across openings. Employment dates help rank outreach drafts.</p></div>{workspace.snapshot&&<button className="button compact" onClick={()=>setPanel({kind:'delete',target:'import'})}>Remove import</button>}</div>
+          {importError&&<p className="scope-card error" role="alert">{importError}</p>}
           <section className="card list-card"><div className="filters"><SearchBox value={query} setValue={setQuery} label="Find contacts" placeholder="Search contacts…"/></div>
           {contacts.slice(0,100).map(c=><article className="list-row" key={c.id}><CompanyMark name={c.company}/><div className="grow"><h2>{c.name}</h2><p>{[c.company,c.title,c.college].filter(Boolean).join(' · ')}</p></div><CollegeMatchSelect contact={c} college={workspace.profile.college} save={selection=>void saveCollegeMatch(c.id,selection)}/><div className="actions"><button className="button compact" onClick={()=>setPanel({kind:'contact',contact:c})}>Edit</button><button className="button compact" onClick={()=>setPanel({kind:'delete',target:'contact',id:c.id})}>Delete</button></div></article>)}
           {!contacts.length&&<div className="empty"><Users size={24}/><p>{workspace.contacts.length?'No matching contacts.':'No contacts added yet.'}</p></div>}
@@ -314,7 +328,7 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
         {view==='settings'&&<div className="settings-grid"><section className="card settings-card"><h2>Applicant profile</h2><form key={(user||'sample')+ready} className="form" onSubmit={e=>{
           e.preventDefault();const data=new FormData(e.currentTarget)
           void update(s=>({...s,profile:{name:field(data,'name'),college:field(data,'college'),experience:field(data,'experience'),wait:s.profile.wait,alerts:data.has('alerts')}}),'Settings saved.')
-        }}><label>Name<input name="name" defaultValue={workspace.profile.name} autoComplete="name" maxLength={150}/></label><label>College<input name="college" defaultValue={workspace.profile.college} maxLength={150}/></label><label>One project for referral drafts<textarea name="experience" defaultValue={workspace.profile.experience} maxLength={500}/></label><label className="check"><input name="alerts" type="checkbox" defaultChecked={workspace.profile.alerts}/>Email opening, referral, and deadline alerts</label><button className="button primary">Save settings</button></form></section><section className="card settings-card"><h2>Account</h2><p>{user||'You’re using the sample workspace. Progress is saved in this browser.'}</p><button className="button" disabled={busy} onClick={()=>user?void auth('signout'):setPanel({kind:'auth'})}>{user?<LogOut size={17}/>:<LogIn size={17}/>} {user?'Sign out':'Sign in with Google'}</button>{authMessage&&<p role="status">{authMessage}</p>}</section></div>}
+        }}><label>Name<input name="name" defaultValue={workspace.profile.name} autoComplete="name" maxLength={150}/></label><label>College<input name="college" defaultValue={workspace.profile.college} maxLength={150}/></label><label>One project for referral drafts<textarea name="experience" defaultValue={workspace.profile.experience} maxLength={500}/></label><label className="check"><input name="alerts" type="checkbox" defaultChecked={workspace.profile.alerts}/>Email opening, referral, and deadline alerts</label><button className="button primary">Save settings</button></form></section><section className="card settings-card"><h2>Account</h2><p>{user||'You’re using the sample workspace. Progress is saved in this browser.'}</p><button className="button" disabled={busy} onClick={()=>user?void auth('signout'):setPanel({kind:'auth'})}>{user?<LogOut size={17}/>:<LogIn size={17}/>} {user?'Sign out':'Sign in with Google'}</button>{authMessage&&<p role="status">{authMessage}</p>}<ThemeSelect/></section></div>}
         <footer className="footer"><span>First48</span><span className="footer-status"><i/>{user?feed:'Sample workspace · Sign in for live roles'}</span></footer>
       </main>
     </div>

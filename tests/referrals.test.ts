@@ -31,12 +31,23 @@ test('batches are capped at five and become available 12 hours after the last ma
   }))
   const current = {...app,outreach}
   assert.deepEqual(nextOutreachBatch(current,contacts,'NSUT',now+batchWait).candidates,[])
+  assert.equal(nextOutreachBatch(current,contacts,'NSUT',now+batchWait+59999).batch,1)
   const next = nextOutreachBatch(current,contacts,'NSUT',now+batchWait+60000)
   assert.equal(next.batch,2)
   assert.deepEqual(next.candidates.map(contact=>contact.id),contacts.slice(5).map(contact=>contact.id))
   outreach[0].reply='Yes'
   assert.deepEqual(nextOutreachBatch(current,contacts,'NSUT',now+batchWait+60000).candidates,[])
   assert.equal(firstAccepted(outreach)?.contact.id,contacts[0].id)
+})
+
+test('the first yes stays the chosen referral after later replies or reopening the workspace',()=>{
+  const first = {contact:employee('Asha','same'),sent:job.seen,reply:'Yes',replyAt:new Date(now).toISOString(),batch:1}
+  const later = {contact:employee('Bela','same'),sent:job.seen,reply:'Yes',replyAt:new Date(now+60000).toISOString(),batch:1}
+  const reopened = JSON.parse(JSON.stringify({...app,outreach:[later,first]})) as Application
+  assert.equal(firstAccepted(reopened.outreach!)?.contact.id,first.contact.id)
+  const batch = nextOutreachBatch(reopened,[employee('Charu','same')],'NSUT',now+batchWait)
+  assert.equal(batch.stopped,true)
+  assert.deepEqual(batch.candidates,[])
 })
 
 test('the hour-36 reminder follows publication or first-seen time and stops after acceptance, submission, or closure',()=>{

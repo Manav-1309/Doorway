@@ -45,6 +45,13 @@ export function deadline(job: Job) {
   const target = Date.parse(job.published ?? job.seen) + 48 * hours
   return job.closes ? Math.min(target, Date.parse(job.closes)) : target
 }
+export function uniqueOpenings(jobs: Job[]) {
+  const byId = new Map<string, Job>()
+  for (const job of jobs) {
+    if (!byId.has(job.id)) byId.set(job.id,job)
+  }
+  return [...byId.values()]
+}
 export function payBand(job: Job) {
   if (job.pay === undefined) return 'undisclosed'
   if (job.pay >= 25) return '25'
@@ -97,20 +104,25 @@ export function draft(contact: Contact, job: Job, profile: Profile, alternate: b
 }
 export function parseConnections(csv: string) {
   const rows: string[][] = []
-  let row: string[] = [], field = '', quoted = false
+  csv = csv.replace(/^\uFEFF/,'')
+  let row: string[] = [], field = '', quoted = false, closedQuote = false
   for (let i = 0; i < csv.length; i++) {
     const ch = csv[i]
     if (ch === '"') {
       if (quoted && csv[i + 1] === '"') { field += ch; i++ }
-      else quoted = !quoted
-    } else if (ch === ',' && !quoted) { row.push(field); field = '' }
+      else if (quoted) { quoted = false; closedQuote = true }
+      else if (field || closedQuote) throw new Error('The CSV contains a malformed quoted field.')
+      else quoted = true
+    } else if (ch === ',' && !quoted) { row.push(field); field = ''; closedQuote = false }
     else if ((ch === '\n' || ch === '\r') && !quoted) {
       if (ch === '\r' && csv[i + 1] === '\n') i++
-      row.push(field); rows.push(row); row = []; field = ''
+      row.push(field); rows.push(row); row = []; field = ''; closedQuote = false
+    } else if (closedQuote) {
+      if (ch !== ' ' && ch !== '\t') throw new Error('The CSV contains a malformed quoted field.')
     } else field += ch
   }
   if (quoted) throw new Error('The CSV contains an incomplete quoted field.')
-  if (row.length || field) rows.push([...row, field])
+  if (row.length || field || closedQuote) rows.push([...row, field])
   const headers = rows.findIndex(r => r.map(fingerprint).includes('firstname') && r.map(fingerprint).includes('lastname'))
   if (headers < 0) throw new Error('Choose a LinkedIn Connections.csv file with First Name and Last Name columns.')
   const keys = rows[headers].map(fingerprint)
