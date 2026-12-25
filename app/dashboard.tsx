@@ -111,7 +111,11 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
     .then(async response=>{
       if(!response.ok)throw new Error()
       const {boards:next}=await response.json() as {boards:Board[]}
-      setBoards(old=>next.map(b=>b.delayed&&!b.synced?{...(old.find(i=>i.company===b.company)??b),delayed:true}:b))
+      setBoards(old=>next.map(board=>{
+        if(!board.delayed||board.synced)return board
+        const prior=old.find(item=>item.company===board.company)
+        return prior ? {...board,jobs:prior.jobs,synced:prior.synced,checked:board.checked??prior.checked} : board
+      }))
       setFeed(next.some(b=>b.delayed)?'Some feeds delayed':'Feeds synced')
     })
     .catch(()=>{
@@ -219,6 +223,7 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
   }
   const company=panel?.kind==='company'?companies.find(c=>c.name===panel.name):undefined
   const board=company&&boards.find(b=>b.company===company.name)
+  const stripe=boards.find(b=>b.company==='Stripe')
   const job=panel?.kind==='job'?reconcileJob(panel.job,boards):undefined
   const contacts=workspace.contacts.filter(c=>[c.name,c.company,c.college].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const employers=companies.filter(c=>(c.name+' '+c.industry).toLowerCase().includes(query.trim().toLowerCase()))
@@ -263,6 +268,11 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
             ['Due within 12 hours',dueJobs.length,CalendarClock,'orange','Openings awaiting submission',()=>go('openings',true)],
             ['Applications sent',tracked.filter(a=>a.submitted).length,BriefcaseBusiness,'mint','Confirmed submissions',()=>go('applications')],
           ] as const).map(([name,value,Icon,tone,caption,click])=><button className="metric" key={name} onClick={click}><span className={'tile-icon '+tone}><Icon size={19}/></span><ArrowUpRight size={16} className="metric-arrow"/><span className="metric-label">{name}</span><strong>{value}</strong><small>{caption}</small></button>)}</div>
+          <section className="scope-card" aria-label="Stripe Greenhouse feed">
+            <span className="tile-icon purple"><Activity size={20} aria-hidden="true"/></span>
+            <div className="grow"><strong>Stripe Greenhouse feed</strong><StripeCheck board={stripe} feed={feed}/></div>
+            <button className="button compact" onClick={()=>setPanel({kind:'company',name:'Stripe'})}>View Stripe</button>
+          </section>
           <div className="overview-grid">
             <section className="card"><div className="card-head"><div><h2>Openings by time left</h2><p>{user?'Eligible roles from supported employer feeds':'Sample roles for exploring the workflow'}</p></div><button className="button compact" onClick={()=>go('openings')}>View all <ArrowRight size={15}/></button></div>{table(jobs.slice(0,5),feed==='Syncing…'?'Loading openings…':'No qualifying openings in the current feed.')}</section>
             <section className="card"><div className="card-head"><div><h2>Watched companies</h2><p>Your active company watches</p></div><button className="icon-button" aria-label="Add watch" onClick={()=>setPanel({kind:'watch'})}><Plus size={20}/></button></div>
@@ -312,7 +322,7 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
     {panel?.kind==='watch'&&<Modal title={panel.watch?'Edit watch':'Create a watch'} close={close}><WatchForm existing={panel.watch} company={panel.company} save={saveWatch}/></Modal>}
     {panel?.kind==='contact'&&<Modal title={panel.contact?'Verify contact':'Add a contact'} close={close}><ContactForm existing={panel.contact} save={saveContact}/></Modal>}
     {panel?.kind==='job'&&job&&<Modal title={job.title} close={close} wide><JobDetail key={job.id} job={job} application={applications.get(job.id)} initialSection={panel.section} workspace={workspace} now={now} update={update} notify={notify} feedDelayed={!job.sample&&Boolean(boards.find(b=>b.company===job.company)?.delayed)}/></Modal>}
-    {panel?.kind==='company'&&company&&<Modal title={company.name} close={close} wide><div className="detail"><div className="detail-intro"><CompanyMark name={company.name}/><span>{company.industry}</span></div><p className="muted">{company.board?board?.delayed?'Sync delayed. The latest available results are shown.':board?.synced?'Last synced '+new Date(board.synced).toLocaleString():'Awaiting first feed sync.':'Careers link only. You can track roles from the employer’s site.'}</p><div className="actions"><External url={company.url}>Careers website</External><button className="button primary" onClick={()=>setPanel({kind:'watch',company:company.name})}><BellPlus size={17}/>Watch company</button></div>{table(jobs.filter(j=>j.company===company.name),company.board?'No qualifying roles in this workspace.':'Browse the employer careers site for current openings.')}</div></Modal>}
+    {panel?.kind==='company'&&company&&<Modal title={company.name} close={close} wide><div className="detail"><div className="detail-intro"><CompanyMark name={company.name}/><span>{company.industry}</span></div>{company.board==='stripe'?<StripeCheck board={board} feed={feed}/>:<p className="muted">{company.board?board?.delayed?'Sync delayed. The latest available results are shown.':board?.synced?'Last synced '+new Date(board.synced).toLocaleString():'Awaiting first feed sync.':'Careers link only. You can track roles from the employer’s site.'}</p>}<div className="actions"><External url={company.url}>Careers website</External><button className="button primary" onClick={()=>setPanel({kind:'watch',company:company.name})}><BellPlus size={17}/>Watch company</button></div>{table(jobs.filter(j=>j.company===company.name),company.board?'No qualifying roles in this workspace.':'Browse the employer careers site for current openings.')}</div></Modal>}
     {panel?.kind==='manual'&&<Modal title="Track an employer posting" close={close}><JobForm save={async j=>{const ok=await update(s=>s.applications.some(a=>a.job.id===j.id||a.job.url===j.url)?s:{...s,applications:[{job:j,tracked:j.seen,stage:'Tracking'},...s.applications]},'Posting is in your tracker.');if(ok)close();return ok}}/></Modal>}
     {panel?.kind==='delete'&&<Modal title={panel.target==='import'?'Remove LinkedIn import?':'Delete this '+panel.target+'?'} close={close}><p className="muted">This removes {panel.target==='import'?'the imported contacts':'the selected '+panel.target} from your workspace.</p><div className="actions"><button className="button" onClick={close}>Cancel</button><button className="button danger" onClick={async()=>{const ok=await update(s=>panel.target==='watch'?{...s,watches:s.watches.filter(w=>w.id!==panel.id)}:panel.target==='contact'?{...s,contacts:s.contacts.filter(c=>c.id!==panel.id)}:{...s,contacts:s.contacts.filter(c=>!c.fromImport),snapshot:undefined},'Removed from your workspace.');if(ok)close()}}>Remove</button></div></Modal>}
     {panel?.kind==='auth'&&<Modal title="Sign in to First48" close={close}>
@@ -332,6 +342,20 @@ export default function Dashboard({demo,initialNow}: {demo:{workspace:Workspace;
 function reconcileJob(job:Job,boards:Board[]) {
   const updated=boards.find(b=>b.company===job.company)?.jobs.find(j=>j.id===job.id)
   return updated?{...updated,seen:job.seen,published:job.published??updated.published}:job
+}
+
+function StripeCheck({board,feed}:{board?:Board;feed:string}) {
+  const checked=board?.checked??null
+  const issue=feed==='Sync delayed'?'status-unavailable':board?.issue
+  const status=issue==='check-failed'?'Last scheduled check failed.'
+    : issue==='overdue'?'Scheduled check is overdue.'
+    : issue==='status-unavailable'?'Could not load scheduled feed status.'
+    : checked?'Scheduled check succeeded.'
+    : feed==='Syncing…'?'Loading scheduled feed status…':'Awaiting the first scheduled check.'
+  return <div className="muted" aria-live="polite">
+    <p>Last checked {checked?<time dateTime={checked}>{new Date(checked).toLocaleString()}</time>:<span>· No recorded time</span>}</p>
+    <p>{status}{issue&&board?.synced?' Showing the last successful snapshot.':''}</p>
+  </div>
 }
 
 function SearchBox({value,setValue,label,placeholder}:{value:string;setValue:(v:string)=>void;label:string;placeholder:string}) {

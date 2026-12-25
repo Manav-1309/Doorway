@@ -222,3 +222,38 @@ test('openings are ordered by deadline and the due count matches unsubmitted rol
   await page.getByRole('link',{name:'Overview',exact:true}).click()
   await expect(due.locator('strong')).toHaveText('0')
 })
+
+test('Stripe feed shows a new opening, the last check time, and a failed refresh',async ({page})=>{
+  const {blank}=await import('../../lib/domain')
+  const state=blank()
+  const checked=new Date().toISOString()
+  const failed=new Date(Date.now()+60000).toISOString()
+  const {classify}=await import('../../lib/feed')
+  const opening=classify('Stripe',{
+    id:470001,title:'Software Engineer I',location:{name:'Bengaluru, India'},
+    absolute_url:'https://example.com/jobs/stripe-470001',first_published:checked,
+  },checked)
+  if(!opening)throw new Error('Expected the Stripe fixture to qualify')
+  let board={company:'Stripe',jobs:[] as typeof opening[],synced:checked,checked,delayed:false,issue:undefined as string|undefined}
+  await page.unroute('**/api/feed')
+  await page.unroute('**/api/workspace')
+  await page.route('**/api/feed',route=>route.fulfill({json:{boards:[board]}}))
+  await page.route('**/api/workspace',route=>route.fulfill({json:{configured:true,user:'stripe-fixture@example.invalid',revision:1,data:state}}))
+  await page.reload()
+
+  const stripe=page.getByRole('region',{name:'Stripe Greenhouse feed'})
+  await expect(stripe.locator('time')).toHaveAttribute('datetime',checked)
+  await expect(stripe.getByText('Scheduled check succeeded.')).toBeVisible()
+  await page.getByRole('link',{name:'Openings',exact:true}).click()
+  board={...board,jobs:[opening]}
+  await page.getByRole('button',{name:'Refresh feeds'}).click()
+  await expect(page.getByRole('button',{name:/View opening for Software Engineer I Stripe/})).toBeVisible()
+
+  board={...board,checked:failed,delayed:true,issue:'check-failed'}
+  await page.getByRole('button',{name:'Refresh feeds'}).click()
+  await expect(page.getByText(/Some feeds delayed/).first()).toBeVisible()
+  await page.getByRole('link',{name:'Overview',exact:true}).click()
+  await expect(stripe.locator('time')).toHaveAttribute('datetime',failed)
+  await expect(stripe.getByText(/Last scheduled check failed.*last successful snapshot/)).toBeVisible()
+  await expect(page.getByRole('button',{name:/View opening for Software Engineer I Stripe/})).toBeVisible()
+})

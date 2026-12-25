@@ -30,7 +30,14 @@ export type Attempt = { contact: Contact; sent: string; reply?: string; details?
 export type Application = { job: Job; stage: string; tracked: string; submitted?: string; primary?: Attempt; alternate?: Attempt; searchComplete?: boolean; direct?: boolean; outreach?: Attempt[] }
 export type Profile = { name: string; college: string; experience: string; wait: number; alerts: boolean }
 export type Workspace = { profile: Profile; watches: Watch[]; contacts: Contact[]; applications: Application[]; snapshot?: string }
-export type Board = { company: string; jobs: Job[]; synced: string | null; delayed?: boolean }
+export type Board = {
+  company: string
+  jobs: Job[]
+  synced: string | null
+  delayed?: boolean
+  checked?: string | null
+  issue?: 'check-failed' | 'overdue' | 'status-unavailable'
+}
 
 export const blank = (): Workspace => ({ profile: {name:'', college:'', experience:'', wait:24, alerts:true}, watches:[], contacts:[], applications:[] })
 const hours = 3600000

@@ -30,3 +30,5 @@ npm.cmd run test:browser
 ```
 
 The browser suite uses local Chrome and verifies sample workspace flows with controlled API responses.
+
+Run `npm.cmd run test:stripe` to simulate a new Stripe India opening, repeat the check, and verify a single email request against a fake provider. The test uses in-memory fixtures and makes no production writes or email sends.
